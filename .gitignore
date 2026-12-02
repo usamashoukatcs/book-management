@@ -1,1 +1,6 @@
+# Local environment / secrets
 .env
+
+# Binaries
+/book-management
+*.exe

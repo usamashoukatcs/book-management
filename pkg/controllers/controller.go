@@ -2,147 +2,139 @@ package controllers
 
 import (
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/usama1031/book-management/pkg/config"
 	"github.com/usama1031/book-management/pkg/models"
 	"github.com/usama1031/book-management/pkg/utils"
 )
 
-func GetBook(w http.ResponseWriter, r *http.Request) {
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
 
-	userType := r.Context().Value("user_type").(string)
-	userID := r.Context().Value("uid").(string)
+func bookIDFromPath(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(mux.Vars(r)["bookId"], 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Invalid book ID", http.StatusBadRequest)
+		return 0, false
+	}
+	return id, true
+}
+
+func canAccess(r *http.Request, book *models.Book) bool {
+	userType, _ := r.Context().Value("user_type").(string)
+	userID, _ := r.Context().Value("uid").(string)
+	return userType == "ADMIN" || (userID != "" && book.UserID == userID)
+}
+
+func GetBook(w http.ResponseWriter, r *http.Request) {
+	userType, _ := r.Context().Value("user_type").(string)
+	userID, _ := r.Context().Value("uid").(string)
 
 	var books []models.Book
 
 	if userType == "ADMIN" {
-
 		books = models.GetAllBooks()
-
 	} else {
-		var res []models.Book
-
 		res, result := models.GetAllBooksByUserID(userID)
-
 		if result.Error != nil {
 			http.Error(w, "Could not retrieve books", http.StatusInternalServerError)
 			return
 		}
-
 		books = res
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(books)
-
+	writeJSON(w, http.StatusOK, books)
 }
 
 func GetBookByID(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	bookId := vars["bookId"]
-	Id, err := strconv.ParseInt(bookId, 0, 0)
-	if err != nil {
-		fmt.Println("error while parsing")
+	id, ok := bookIDFromPath(w, r)
+	if !ok {
 		return
 	}
 
-	bookDetails, res := models.GetBookByID(Id)
-
+	bookDetails, res := models.GetBookByID(id)
 	if res.Error != nil {
 		http.Error(w, "Book not found", http.StatusNotFound)
 		return
 	}
 
-	userType := r.Context().Value("user_type").(string)
-	userID := r.Context().Value("uid").(string)
-
-	if userType == "ADMIN" || bookDetails.UserID == userID {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(bookDetails)
-	} else {
-		http.Error(w, "Do not have the permission", http.StatusUnauthorized)
+	if !canAccess(r, bookDetails) {
+		http.Error(w, "You do not have permission to access this book", http.StatusForbidden)
+		return
 	}
 
+	writeJSON(w, http.StatusOK, bookDetails)
 }
 
 func CreateBook(w http.ResponseWriter, r *http.Request) {
+	userID, _ := r.Context().Value("uid").(string)
 
-	userID := r.Context().Value("uid").(string)
+	newBook := &models.Book{}
+	if err := utils.ParseBody(r, newBook); err != nil {
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		return
+	}
 
-	log.Println(userID)
+	if strings.TrimSpace(newBook.Name) == "" || strings.TrimSpace(newBook.Author) == "" {
+		http.Error(w, "name and author are required", http.StatusBadRequest)
+		return
+	}
 
-	CreateBook := &models.Book{}
-	utils.ParseBody(r, CreateBook)
+	newBook.ID = 0
+	newBook.UserID = userID
 
-	CreateBook.UserID = userID
-
-	b := CreateBook.CreateBook()
-	res, _ := json.Marshal(b)
-
-	w.WriteHeader(http.StatusOK)
-	w.Write(res)
+	writeJSON(w, http.StatusCreated, newBook.CreateBook())
 }
 
 func DeleteBook(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	bookId := vars["bookId"]
-
-	Id, err := strconv.ParseInt(bookId, 0, 0)
-
-	if err != nil {
-		fmt.Println("error while parsing")
+	id, ok := bookIDFromPath(w, r)
+	if !ok {
+		return
 	}
 
-	userType := r.Context().Value("user_type").(string)
-	userID := r.Context().Value("uid").(string)
-
-	bookDetails, result := models.GetBookByID(Id)
-
+	bookDetails, result := models.GetBookByID(id)
 	if result.Error != nil {
 		http.Error(w, "Book not found", http.StatusNotFound)
 		return
 	}
 
-	if userType != "ADMIN" && userID != bookDetails.UserID {
-		http.Error(w, "Do not have the permission to perform this action!", http.StatusUnauthorized)
+	if !canAccess(r, bookDetails) {
+		http.Error(w, "You do not have permission to perform this action", http.StatusForbidden)
 		return
 	}
 
-	book := models.DeleteBook(Id)
-
-	res, _ := json.Marshal(book)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write(res)
+	models.DeleteBook(id)
+	writeJSON(w, http.StatusOK, map[string]string{"message": "Book deleted"})
 }
 
 func UpdateBook(w http.ResponseWriter, r *http.Request) {
-
-	var updateBook = &models.Book{}
-	utils.ParseBody(r, updateBook)
-
-	vars := mux.Vars(r)
-	bookId := vars["bookId"]
-
-	Id, err := strconv.ParseInt(bookId, 0, 0)
-
-	if err != nil {
-		fmt.Println("error while parsing")
+	id, ok := bookIDFromPath(w, r)
+	if !ok {
+		return
 	}
 
-	bookDetails, db := models.GetBookByID(Id)
+	updateBook := &models.Book{}
+	if err := utils.ParseBody(r, updateBook); err != nil {
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		return
+	}
 
-	userType := r.Context().Value("user_type").(string)
-	userID := r.Context().Value("uid").(string)
+	bookDetails, res := models.GetBookByID(id)
+	if res.Error != nil {
+		http.Error(w, "Book not found", http.StatusNotFound)
+		return
+	}
 
-	if userType != "ADMIN" && userID != bookDetails.UserID {
-		http.Error(w, "Do not have the permission to perform this action!", http.StatusUnauthorized)
+	if !canAccess(r, bookDetails) {
+		http.Error(w, "You do not have permission to perform this action", http.StatusForbidden)
 		return
 	}
 
@@ -158,10 +150,11 @@ func UpdateBook(w http.ResponseWriter, r *http.Request) {
 		bookDetails.Publication = updateBook.Publication
 	}
 
-	db.Save(&bookDetails)
-	res, _ := json.Marshal(bookDetails)
-	w.Header().Set("Content-Type", "pkglication/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write(res)
+	if err := config.GetDB().Save(bookDetails).Error; err != nil {
+		log.Println("update book:", err)
+		http.Error(w, "Failed to update book", http.StatusInternalServerError)
+		return
+	}
 
+	writeJSON(w, http.StatusOK, bookDetails)
 }

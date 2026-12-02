@@ -16,7 +16,9 @@ type SignedDetails struct {
 	jwt.RegisteredClaims
 }
 
-var SECRET_KEY string = os.Getenv("SECRET_KEY")
+func secretKey() []byte {
+	return []byte(os.Getenv("SECRET_KEY"))
+}
 
 func GenerateAllTokens(email, firstName, lastName, userType, uid string) (signedToken, signedRefreshToken string, err error) {
 	claims := &SignedDetails{
@@ -36,13 +38,13 @@ func GenerateAllTokens(email, firstName, lastName, userType, uid string) (signed
 		},
 	}
 
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(SECRET_KEY))
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secretKey())
 
 	if err != nil {
 		return "", "", err
 	}
 
-	refreshToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims).SignedString([]byte(SECRET_KEY))
+	refreshToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims).SignedString(secretKey())
 
 	if err != nil {
 		return "", "", err
@@ -57,23 +59,20 @@ func ValidateToken(signedToken string) (claims *SignedDetails, msg string) {
 		signedToken,
 		&SignedDetails{},
 		func(token *jwt.Token) (interface{}, error) {
-			return []byte(SECRET_KEY), nil
+			return secretKey(), nil
 		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
 	)
 
-	if err != nil {
-		msg = err.Error()
+	if err != nil || !token.Valid {
+		msg = "Invalid or expired token"
 		return
 	}
 
 	claims, ok := token.Claims.(*SignedDetails)
 	if !ok {
 		msg = "The token is invalid"
-		return
-	}
-
-	if claims.ExpiresAt.Time.Before(time.Now()) {
-		msg = "Token is expired"
 		return
 	}
 

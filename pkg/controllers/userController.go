@@ -2,9 +2,9 @@ package controllers
 
 import (
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/go-playground/validator/v10"
@@ -32,7 +32,7 @@ func VerifyPassword(userPassword string, providedPassword string) (bool, string)
 	msg := ""
 
 	if err != nil {
-		msg = fmt.Sprintf("Email or passowrd is incorrect!")
+		msg = "Email or password is incorrect!"
 		check = false
 	}
 
@@ -45,9 +45,12 @@ func SignUp(w http.ResponseWriter, r *http.Request) {
 	err := json.NewDecoder(r.Body).Decode(&user)
 
 	if err != nil {
-		http.Error(w, "Invalid JSON:"+err.Error(), http.StatusBadRequest)
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
 		return
 	}
+
+	userType := "USER"
+	user.User_type = &userType
 
 	if err := validate.Struct(user); err != nil {
 		http.Error(w, "Validation Error:"+err.Error(), http.StatusBadRequest)
@@ -73,17 +76,24 @@ func SignUp(w http.ResponseWriter, r *http.Request) {
 
 	user.User_id = uuid.New().String()
 
-	token, refreshToken, _ := helpers.GenerateAllTokens(*user.Email, *user.First_name, *user.Last_name, *user.User_type, user.User_id)
+	token, refreshToken, err := helpers.GenerateAllTokens(*user.Email, *user.First_name, *user.Last_name, *user.User_type, user.User_id)
+	if err != nil {
+		http.Error(w, "Failed to create user", http.StatusInternalServerError)
+		return
+	}
 
 	user.Token = &token
 
 	user.Refresh_Token = &refreshToken
 
 	if err := config.GetDB().Create(&user).Error; err != nil {
-		http.Error(w, "Failed to create user:"+err.Error(), http.StatusInternalServerError)
+		log.Println("create user:", err)
+		http.Error(w, "Failed to create user", http.StatusInternalServerError)
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(map[string]string{
 		"message": "User created successfully",
 	})
@@ -93,14 +103,14 @@ func Login(w http.ResponseWriter, r *http.Request) {
 	var user models.User
 	var foundUser models.User
 
-	if err := json.NewDecoder(r.Body).Decode(&user); err != nil {
-		http.Error(w, "Invalid input:"+err.Error(), http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&user); err != nil || user.Email == nil || user.Password == nil {
+		http.Error(w, "Email and password are required", http.StatusBadRequest)
 		return
 	}
 
 	result := config.GetDB().Where("email = ?", user.Email).First(&foundUser)
 
-	if result.RowsAffected == 0 {
+	if result.RowsAffected == 0 || foundUser.Password == nil || foundUser.User_type == nil {
 		http.Error(w, "Email or password is incorrect!", http.StatusUnauthorized)
 		return
 	}
@@ -112,7 +122,11 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, refreshToken, _ := helpers.GenerateAllTokens(*foundUser.Email, *foundUser.First_name, *foundUser.Last_name, *foundUser.User_type, foundUser.User_id)
+	token, refreshToken, err := helpers.GenerateAllTokens(*foundUser.Email, *foundUser.First_name, *foundUser.Last_name, *foundUser.User_type, foundUser.User_id)
+	if err != nil {
+		http.Error(w, "Login failed", http.StatusInternalServerError)
+		return
+	}
 
 	foundUser.Token = &token
 	foundUser.Refresh_Token = &refreshToken
@@ -126,9 +140,18 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   os.Getenv("COOKIE_SECURE") != "false",
+		SameSite: http.SameSiteStrictMode,
 		MaxAge:   3600,
 	})
 
-	json.NewEncoder(w).Encode(foundUser)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"user_id":    foundUser.User_id,
+		"email":      foundUser.Email,
+		"first_name": foundUser.First_name,
+		"last_name":  foundUser.Last_name,
+		"user_type":  foundUser.User_type,
+	})
 
 }
