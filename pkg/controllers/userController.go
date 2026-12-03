@@ -40,13 +40,20 @@ func VerifyPassword(userPassword string, providedPassword string) (bool, string)
 }
 
 func SignUp(w http.ResponseWriter, r *http.Request) {
-	var user models.User
+	var input models.User
 
-	err := json.NewDecoder(r.Body).Decode(&user)
-
-	if err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, "Invalid JSON", http.StatusBadRequest)
 		return
+	}
+
+	user := models.User{
+		First_name: input.First_name,
+		Last_name:  input.Last_name,
+		Email:      input.Email,
+		Phone:      input.Phone,
+		Password:   input.Password,
+		Avatar:     input.Avatar,
 	}
 
 	userType := "USER"
@@ -92,9 +99,7 @@ func SignUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]string{
+	writeJSON(w, http.StatusCreated, map[string]string{
 		"message": "User created successfully",
 	})
 }
@@ -135,7 +140,7 @@ func Login(w http.ResponseWriter, r *http.Request) {
 
 	config.GetDB().Save(&foundUser)
 
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is on unless COOKIE_SECURE=false is set for local http development
 		Name:     "token",
 		Value:    token,
 		Path:     "/",
@@ -145,8 +150,7 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   3600,
 	})
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":    foundUser.User_id,
 		"email":      foundUser.Email,
 		"first_name": foundUser.First_name,

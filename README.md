@@ -1,5 +1,7 @@
 # Book Management API
 
+[![CI](https://github.com/usamashoukatcs/book-management/actions/workflows/ci.yml/badge.svg)](https://github.com/usamashoukatcs/book-management/actions/workflows/ci.yml)
+
 A REST API in Go for managing a personal book list, with user accounts, JWT authentication and per-user access control.
 
 ## Features
@@ -48,18 +50,27 @@ For local development over plain http, set `COOKIE_SECURE=false`. New accounts a
 - Passwords are hashed with bcrypt (cost 14) and never returned by the API.
 - JWTs are signed with HS256, and validation accepts only HS256 and requires an expiry. The server refuses to start unless `SECRET_KEY` is at least 32 characters.
 - The session cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` by default.
-- Authorisation: a book is only returned, changed or deleted for its owner or an admin (others get 403). The owner is always taken from the token, never from the request body. The role can't be chosen at signup.
+- Authorisation: a book is only returned, changed or deleted for its owner or an admin (others get 403). The owner is always taken from the token, never from the request body. Signup only copies name, email, phone, password and avatar from the request, so the role and IDs can't be chosen by the client.
 - Login returns the same error for an unknown email and a wrong password.
 - Input validation: required fields, email format and password length on signup. Book IDs must be positive integers, book name and author are required, and request bodies are limited to 1 MB.
 - Error responses don't include internal error details.
-- No known vulnerabilities in the dependencies (govulncheck, December 2026).
+- The HTTP server has read, write and idle timeouts.
+- CI runs `go vet`, the tests, `govulncheck` and `gosec` on every push and pull request.
+
+## Tests
+
+`go test ./...` runs HTTP tests against the real router with an in-memory SQLite database (no MySQL needed). They check that:
+
+- requests with no token, a forged, unsigned, expired or edited token are rejected with 401
+- one user can't read, edit or delete another user's book (403), while an admin can read it
+- the book owner always comes from the token, not from the request body
+- signup ignores `user_type`, `user_id` and `ID` sent by the client
 
 ## Limitations and future work
 
 - There is no refresh endpoint. The refresh token is created but not used, and both tokens are stored in the database in plain text.
 - No rate limiting on login.
 - No pagination on the book list.
-- No automated tests.
 
 ## Credits
 

@@ -1,7 +1,6 @@
 package models
 
 import (
-	"github.com/usama1031/book-management/pkg/config"
 	"gorm.io/gorm"
 )
 
@@ -15,10 +14,9 @@ type Book struct {
 	UserID      string `json:"uid"`
 }
 
-func init() {
-	config.Connect()
-	db = config.GetDB()
-	db.AutoMigrate(&Book{})
+func Init(d *gorm.DB) error {
+	db = d
+	return db.AutoMigrate(&Book{}, &User{})
 }
 
 func (b *Book) CreateBook() *Book {

@@ -3,7 +3,6 @@ package models
 import (
 	"time"
 
-	"github.com/usama1031/book-management/pkg/config"
 	"gorm.io/gorm"
 )
 
@@ -21,10 +20,4 @@ type User struct {
 	Updated_at    time.Time `json:"updated_at"`
 	User_id       string    `json:"user_id"`
 	User_type     *string   `json:"user_type" validate:"omitempty,eq=ADMIN|eq=USER"`
-}
-
-func init() {
-	config.Connect()
-	db = config.GetDB()
-	db.AutoMigrate(&User{})
 }

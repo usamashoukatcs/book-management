@@ -1,13 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
+	"time"
 
-	"github.com/gorilla/mux"
-	"github.com/usama1031/book-management/pkg/middleware"
-	_ "github.com/usama1031/book-management/pkg/models"
+	"github.com/usama1031/book-management/pkg/config"
+	"github.com/usama1031/book-management/pkg/models"
 	"github.com/usama1031/book-management/pkg/routes"
 )
 
@@ -16,22 +18,32 @@ func main() {
 		log.Fatal("SECRET_KEY must be set and at least 32 characters long")
 	}
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "9011"
+	port := 9011
+	if p := os.Getenv("PORT"); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			log.Fatal("PORT must be a number between 1 and 65535")
+		}
+		port = n
 	}
 
-	r := mux.NewRouter()
+	config.Connect()
+	if err := models.Init(config.GetDB()); err != nil {
+		log.Fatal("database migration failed: ", err)
+	}
 
-	routes.UserRoutes(r)
+	r := routes.NewRouter()
 
-	bookStoreRouter := r.PathPrefix("/book").Subrouter()
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 
-	bookStoreRouter.Use(middleware.Authentication)
-
-	routes.RegisterBookStoreRoutes(bookStoreRouter)
-
-	log.Println("Server started at http://localhost:" + port)
-	log.Fatal(http.ListenAndServe(":"+port, r))
+	log.Printf("Server started at http://localhost:%d", port)
+	log.Fatal(srv.ListenAndServe())
 
 }
